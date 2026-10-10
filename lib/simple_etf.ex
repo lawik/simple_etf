@@ -1,0 +1,143 @@
+defmodule SimpleEtf do
+  @moduledoc """
+  A small decoder for a restricted subset of Erlang's external term format
+  """
+
+  @doc """
+  Decodes one term
+
+  Options:
+
+    * `:max_depth` - maximum nested containers (default: 64)
+    * `:on_unsafe` - optional function receiving an unknown atom's name as a
+      UTF-8 binary. Its return value replaces the atom; exceptions propagate.
+      Unsafe atoms raise ArgumentError by default.
+
+  ## Examples
+
+      iex> SimpleEtf.decode!(:erlang.term_to_binary([1, 2, 3]))
+      [1, 2, 3]
+
+  """
+  @spec decode!(nonempty_binary(), keyword()) :: term()
+  def decode!(binary, opts \\ []) when is_binary(binary) do
+    opts =
+      Keyword.validate!(opts,
+        max_bytes: 1_048_576,
+        max_depth: 64,
+        on_unsafe: fn _ -> reject("unknown atom") end
+      )
+
+    max_depth = opts[:max_depth]
+    on_unsafe = opts[:on_unsafe]
+
+    data = header(binary)
+    {term, rest} = term(data, max_depth, on_unsafe)
+    if rest != <<>>, do: reject("trailing bytes")
+    term
+  end
+
+  defp header(<<131, data::binary>>), do: data
+  defp header(_), do: reject("unsupported ETF version")
+  defp term(<<97, value, rest::binary>>, _, _), do: {value, rest}
+  defp term(<<98, value::signed-32, rest::binary>>, _, _), do: {value, rest}
+  defp term(<<70, value::float-64, rest::binary>>, _, _), do: {value, rest}
+  defp term(<<106, rest::binary>>, _, _), do: {[], rest}
+
+  defp term(<<109, size::32, value::binary-size(size), rest::binary>>, _, _),
+    do: {value, rest}
+
+  defp term(<<107, size::16, value::binary-size(size), rest::binary>>, _, _),
+    do: {:binary.bin_to_list(value), rest}
+
+  defp term(<<110, size, data::binary>>, _, _), do: integer(data, size)
+  defp term(<<111, size::32, data::binary>>, _, _), do: integer(data, size)
+
+  defp term(<<tag, size::16, name::binary-size(size), rest::binary>>, _, callback)
+       when tag in [100, 118] and size <= 1020,
+       do: {atom(name, tag, callback), rest}
+
+  defp term(<<tag, size, name::binary-size(size), rest::binary>>, _, callback)
+       when tag in [115, 119],
+       do: {atom(name, tag, callback), rest}
+
+  defp term(<<104, size, data::binary>>, depth, callback) when depth > 0,
+    do: tuple(data, size, depth - 1, callback)
+
+  defp term(<<105, size::32, data::binary>>, depth, callback) when depth > 0,
+    do: tuple(data, size, depth - 1, callback)
+
+  defp term(<<108, size::32, data::binary>>, depth, callback) when depth > 0 do
+    {values, rest} = elements(data, size, depth - 1, callback, [])
+    {tail, rest} = term(rest, depth - 1, callback)
+    if not is_list(tail), do: reject("improper list")
+    {values ++ tail, rest}
+  end
+
+  defp term(<<116, size::32, data::binary>>, depth, callback) when depth > 0,
+    do: pairs(data, size, depth - 1, callback, %{})
+
+  defp term(<<tag, _::binary>>, 0, _) when tag in [104, 105, 108, 116],
+    do: reject("input exceeds max_depth")
+
+  defp term(_, _, _), do: reject("malformed or unsupported ETF term")
+
+  defp integer(<<sign, data::binary>>, size) when size <= 8 and sign in [0, 1] do
+    case data do
+      <<magnitude::little-unsigned-integer-size(^size * 8), rest::binary>> ->
+        value = if sign == 0, do: magnitude, else: -magnitude
+
+        if !(value >= -9_223_372_036_854_775_808 and value <= 9_223_372_036_854_775_807),
+          do: reject("integer outside signed 64-bit range")
+
+        {value, rest}
+
+      _ ->
+        reject("malformed integer")
+    end
+  end
+
+  defp integer(_, _), do: reject("malformed or oversized integer")
+
+  defp atom(name, tag, callback) do
+    name =
+      if tag in [100, 115],
+        do: :unicode.characters_to_binary(name, :latin1, :utf8),
+        else: name
+
+    if !(String.valid?(name) and length(String.to_charlist(name)) <= 255),
+      do: reject("invalid atom name")
+
+    # Only catch lookup failure, never an exception raised by the callback.
+    try do
+      String.to_existing_atom(name)
+    rescue
+      ArgumentError -> callback.(name)
+    end
+  end
+
+  defp tuple(data, size, depth, callback) do
+    {values, rest} = elements(data, size, depth, callback, [])
+    {List.to_tuple(values), rest}
+  end
+
+  defp elements(data, 0, _, _, acc), do: {Enum.reverse(acc), data}
+
+  defp elements(data, count, depth, callback, acc) do
+    {value, rest} = term(data, depth, callback)
+    elements(rest, count - 1, depth, callback, [value | acc])
+  end
+
+  defp pairs(data, 0, _, _, acc), do: {acc, data}
+
+  defp pairs(data, count, depth, callback, acc) do
+    {key, rest} = term(data, depth, callback)
+    if key == :__struct__, do: reject("struct-shaped map")
+    if Map.has_key?(acc, key), do: reject("duplicate map key")
+    {value, rest} = term(rest, depth, callback)
+    pairs(rest, count - 1, depth, callback, Map.put(acc, key, value))
+  end
+
+  @spec reject(String.t()) :: no_return()
+  defp reject(message), do: raise(ArgumentError, message)
+end
