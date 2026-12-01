@@ -8,6 +8,8 @@ defmodule SimpleEtf do
 
   Options:
 
+    * `:max_bytes` - maximum input size in bytes, including the version byte
+      (default: 1 MiB). Larger input is rejected before any of it is decoded.
     * `:max_depth` - maximum nested containers (default: 64)
     * `:on_unsafe` - optional function receiving an unknown atom's name as a
       UTF-8 binary. Its return value replaces the atom; exceptions propagate.
@@ -31,6 +33,7 @@ defmodule SimpleEtf do
     max_depth = opts[:max_depth]
     on_unsafe = opts[:on_unsafe]
 
+    if byte_size(binary) > opts[:max_bytes], do: reject("input exceeds max_bytes")
     data = header(binary)
     {term, rest} = term(data, max_depth, on_unsafe)
     if rest != <<>>, do: reject("trailing bytes")
