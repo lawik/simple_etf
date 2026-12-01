@@ -47,8 +47,9 @@ defmodule SimpleEtf do
   defp term(<<70, value::float-64, rest::binary>>, _, _), do: {value, rest}
   defp term(<<106, rest::binary>>, _, _), do: {[], rest}
 
+  # Copy so that the result doesn't keep the whole input binary alive.
   defp term(<<109, size::32, value::binary-size(size), rest::binary>>, _, _),
-    do: {value, rest}
+    do: {:binary.copy(value), rest}
 
   defp term(<<107, size::16, value::binary-size(size), rest::binary>>, _, _),
     do: {:binary.bin_to_list(value), rest}
@@ -105,8 +106,8 @@ defmodule SimpleEtf do
   defp atom(name, tag, callback) do
     name =
       if tag in [100, 115],
-        do: :unicode.characters_to_binary(name, :latin1, :utf8),
-        else: name
+        do: :unicode.characters_to_binary(:binary.copy(name), :latin1, :utf8),
+        else: :binary.copy(name)
 
     if !(String.valid?(name) and length(String.to_charlist(name)) <= 255),
       do: reject("invalid atom name")
