@@ -28,6 +28,16 @@ defmodule SimpleEtf do
         on_unsafe: fn _ -> reject("unknown atom") end
       )
 
+    for key <- [:max_bytes, :max_depth] do
+      value = opts[key]
+
+      if !(is_integer(value) and value >= 0),
+        do: reject("#{inspect(key)} must be a non-negative integer, got: #{inspect(value)}")
+    end
+
+    if !is_function(opts[:on_unsafe], 1),
+      do: reject(":on_unsafe must be a 1-arity function, got: #{inspect(opts[:on_unsafe])}")
+
     max_depth = opts[:max_depth]
     on_unsafe = opts[:on_unsafe]
 
