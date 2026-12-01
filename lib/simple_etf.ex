@@ -12,6 +12,9 @@ defmodule SimpleEtf do
     * `:on_unsafe` - optional function receiving an unknown atom's name as a
       UTF-8 binary. Its return value replaces the atom; exceptions propagate.
       Unsafe atoms raise ArgumentError by default.
+      The return value is not checked: it may be any term, including one this
+      decoder would never produce. Only the tail of a list is exempt; an atom
+      there is always rejected as an improper list without calling the function.
 
   ## Examples
 
@@ -69,6 +72,10 @@ defmodule SimpleEtf do
 
   defp term(<<108, size::32, data::binary>>, depth, callback) when depth > 0 do
     {values, rest} = elements(data, size, depth - 1, callback, [])
+    # Check the encoding, not the decoded value, so that on_unsafe can't supply the tail.
+    if not match?(<<tag, _::binary>> when tag in [106, 107, 108], rest),
+      do: reject("improper list")
+
     {tail, rest} = term(rest, depth - 1, callback)
     if not is_list(tail), do: reject("improper list")
     {values ++ tail, rest}
