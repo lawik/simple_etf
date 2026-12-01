@@ -11,6 +11,11 @@ defmodule SimpleEtf do
     * `:max_bytes` - maximum input size in bytes, including the version byte
       (default: 1 MiB). Larger input is rejected before any of it is decoded.
     * `:max_depth` - maximum nested containers (default: 64)
+    * `:atoms` - which atoms may be decoded. `:existing` (default) accepts any
+      atom that already exists in the VM, which depends on what code happens
+      to be loaded. A list of atoms accepts only those, including for `nil`,
+      `true` and `false`, and never consults the atom table. Anything else is
+      passed to `:on_unsafe`.
     * `:on_unsafe` - optional function receiving an unknown atom's name as a
       UTF-8 binary. Its return value replaces the atom; exceptions propagate.
       Unsafe atoms raise ArgumentError by default.
@@ -28,6 +33,7 @@ defmodule SimpleEtf do
   def decode!(binary, opts \\ []) when is_binary(binary) do
     opts =
       Keyword.validate!(opts,
+        atoms: :existing,
         max_bytes: 1_048_576,
         max_depth: 64,
         on_unsafe: fn _ -> reject("unknown atom") end
@@ -48,7 +54,7 @@ defmodule SimpleEtf do
 
     if byte_size(binary) > opts[:max_bytes], do: reject("input exceeds max_bytes")
     data = header(binary)
-    {term, rest} = term(data, max_depth, on_unsafe)
+    {term, rest} = term(data, max_depth, resolver(opts[:atoms], on_unsafe))
     if rest != <<>>, do: reject("trailing bytes")
     term
   end
@@ -138,13 +144,33 @@ defmodule SimpleEtf do
     if !(String.valid?(name) and length(String.to_charlist(name)) <= 255),
       do: reject("invalid atom name")
 
-    # Only catch lookup failure, never an exception raised by the callback.
-    try do
-      String.to_existing_atom(name)
-    rescue
-      ArgumentError -> callback.(name)
+    callback.(name)
+  end
+
+  defp resolver(:existing, on_unsafe) do
+    fn name ->
+      # Only catch lookup failure, never an exception raised by the callback.
+      try do
+        String.to_existing_atom(name)
+      rescue
+        ArgumentError -> on_unsafe.(name)
+      end
     end
   end
+
+  defp resolver(atoms, on_unsafe) when is_list(atoms) do
+    if !Enum.all?(atoms, &is_atom/1), do: reject(":atoms must be :existing or a list of atoms")
+    allowed = Map.new(atoms, &{Atom.to_string(&1), &1})
+
+    fn name ->
+      case allowed do
+        %{^name => atom} -> atom
+        _ -> on_unsafe.(name)
+      end
+    end
+  end
+
+  defp resolver(_, _), do: reject(":atoms must be :existing or a list of atoms")
 
   defp tuple(data, size, depth, callback) do
     {values, rest} = elements(data, size, depth, callback, [])
