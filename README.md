@@ -12,6 +12,13 @@ SimpleEtf.decode!(input,
 )
 ```
 
+By default any atom that already exists in the VM is accepted. Pass `:atoms`
+to accept only the ones you expect:
+
+```elixir
+SimpleEtf.decode!(input, atoms: [:ok, :error, nil, true, false])
+```
+
 Rejected input raises `ArgumentError`
 
 ## Supported subset
