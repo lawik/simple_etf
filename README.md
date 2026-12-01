@@ -14,6 +14,15 @@ SimpleEtf.decode!(input,
 
 Rejected input raises `ArgumentError`
 
+## Memory use
+
+Decoding can take far more memory than the input. A list of empty lists costs
+one byte per element on the wire and a 16-byte list cell once decoded, and the
+garbage collector needs room to copy it, so the process heap can peak at
+roughly 90 times the input size. With the default `max_bytes` of 1 MiB that is
+about 90 MB. Lower `max_bytes` to what your messages need, and decode in a
+process with `max_heap_size` set if you need a hard limit.
+
 ## Supported subset
 
 Supported ETF types:
