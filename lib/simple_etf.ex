@@ -40,6 +40,9 @@ defmodule SimpleEtf do
     term
   end
 
+  # Largest tuple the VM can create
+  @max_tuple_size 16_777_215
+
   defp header(<<131, data::binary>>), do: data
   defp header(_), do: reject("unsupported ETF version")
   defp term(<<97, value, rest::binary>>, _, _), do: {value, rest}
@@ -65,21 +68,27 @@ defmodule SimpleEtf do
        when tag in [115, 119],
        do: {atom(name, tag, callback), rest}
 
-  defp term(<<104, size, data::binary>>, depth, callback) when depth > 0,
-    do: tuple(data, size, depth - 1, callback)
+  # Every element takes at least one byte, so a count larger than the remaining
+  # input is rejected up front instead of after decoding what is there.
+  defp term(<<104, size, data::binary>>, depth, callback)
+       when depth > 0 and size <= byte_size(data),
+       do: tuple(data, size, depth - 1, callback)
 
-  defp term(<<105, size::32, data::binary>>, depth, callback) when depth > 0,
-    do: tuple(data, size, depth - 1, callback)
+  defp term(<<105, size::32, data::binary>>, depth, callback)
+       when depth > 0 and size <= @max_tuple_size and size <= byte_size(data),
+       do: tuple(data, size, depth - 1, callback)
 
-  defp term(<<108, size::32, data::binary>>, depth, callback) when depth > 0 do
+  defp term(<<108, size::32, data::binary>>, depth, callback)
+       when depth > 0 and size < byte_size(data) do
     {values, rest} = elements(data, size, depth - 1, callback, [])
     {tail, rest} = term(rest, depth - 1, callback)
     if not is_list(tail), do: reject("improper list")
     {values ++ tail, rest}
   end
 
-  defp term(<<116, size::32, data::binary>>, depth, callback) when depth > 0,
-    do: pairs(data, size, depth - 1, callback, %{})
+  defp term(<<116, size::32, data::binary>>, depth, callback)
+       when depth > 0 and size * 2 <= byte_size(data),
+       do: pairs(data, size, depth - 1, callback, %{})
 
   defp term(<<tag, _::binary>>, 0, _) when tag in [104, 105, 108, 116],
     do: reject("input exceeds max_depth")
